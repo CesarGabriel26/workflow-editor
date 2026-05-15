@@ -1,0 +1,37 @@
+<div class="context-menu" [style.left.px]="x" [style.top.px]="y" (mousedown)="$event.stopPropagation()">
+    <!-- Node Specific Actions -->
+    @if (targetNode) {
+    <div class="menu-content">
+        <div class="category">
+            <div class="category-header">{{ targetNode.name }}</div>
+            <div class="category-items">
+                <div class="menu-item" (click)="duplicateNode.emit(targetNode.id)">
+                    <span class="node-name">Duplicate Node</span>
+                </div>
+                <div class="menu-item danger" (click)="removeNode.emit(targetNode.id)">
+                    <span class="node-name">Remove Node</span>
+                </div>
+            </div>
+        </div>
+    </div>
+    } @else {
+    <!-- Add Node Search & List -->
+    <div class="search-box">
+        <input type="text" placeholder="Search nodes..." (input)="onSearch($event)" #searchInput />
+    </div>
+    <div class="menu-content">
+        @for (category of categorizedNodes(); track category.name) {
+        <div class="category">
+            <div class="category-header">{{ category.name }}</div>
+            <div class="category-items">
+                @for (node of category.nodes; track node.type) {
+                <div class="menu-item" (click)="selectNode(node.type)">
+                    <span class="node-name">{{ node.name }}</span>
+                </div>
+                }
+            </div>
+        </div>
+        }
+    </div>
+    }
+</div>
