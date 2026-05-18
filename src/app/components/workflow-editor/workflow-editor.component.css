@@ -1,0 +1,34 @@
+.custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 10px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: #475569;
+}
+
+/* Range input styling */
+input[type="range"] {
+    -webkit-appearance: none;
+    background: #1e293b;
+    height: 4px;
+    border-radius: 2px;
+}
+
+input[type="range"]::-webkit-scrollbar-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    background: #6366f1;
+    border-radius: 50%;
+    cursor: pointer;
+    box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
+}

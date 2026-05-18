@@ -1,54 +1,101 @@
-<div #noderef [style.left.px]="node.x" [style.top.px]="node.y" 
-     class="absolute flex flex-col min-w-[180px] bg-white border-[1.5px] border-slate-300 rounded-xl transition-all select-none cursor-grab shadow-sm hover:border-slate-400"
-     [ngClass]="{
+<div #noderef [style.left.px]="node.x" [style.top.px]="node.y"
+    class="absolute flex flex-col min-w-[180px] bg-white border-[1.5px] border-slate-300 rounded-xl select-none cursor-grab shadow-sm hover:border-slate-400"
+    [ngClass]="{
         '!border-blue-500 ring-2 ring-blue-500/20 shadow-md': node.selected,
-        'cursor-grabbing scale-[1.02] z-[1000] shadow-xl': isDragging
-     }" 
-     (mousedown)="onMouseDown($event)" (contextmenu)="onNodeContextMenu($event)">
+        'cursor-grabbing scale-[1.02] z-[1000] shadow-xl': isDragging,
+        'ring-2 ring-emerald-500/50 !border-emerald-500': executionStatus === 'active',
+        'ring-2 ring-green-500/50 !border-green-500': executionStatus === 'completed',
+        'ring-2 ring-red-500/50 !border-red-500': executionStatus === 'error'
+     }" (mousedown)="onMouseDown($event)" (contextmenu)="onNodeContextMenu($event)">
 
-    <div class="flex items-center gap-1.5 px-3 py-2 bg-slate-50 border-b border-slate-200 rounded-t-xl text-[0.78rem] font-semibold text-slate-700"
-         [attr.data-type]="node.type">
+    <div class="flex items-center gap-1.5 px-3 py-2 bg-slate-50 border-b-2 rounded-t-xl text-[0.78rem] font-semibold text-slate-700"
+        [ngClass]="{
+            'border-b-emerald-500': node.type === 'start',
+            'border-b-blue-500': node.type === 'log',
+            'border-b-orange-500': node.type === 'if',
+            'border-b-purple-500': node.type === 'setVariable' || node.type === 'getVariable',
+            'border-b-slate-200': node.type !== 'start' && node.type !== 'log' && node.type !== 'if' && node.type !== 'setVariable' && node.type !== 'getVariable'
+        }">
         <span class="flex-1">{{ node.name }}</span>
     </div>
 
-    <div class="px-2.5 py-1.5 flex flex-col gap-1 min-h-[1.5rem]" *ngIf="node.controlls.length > 0 || node.metadata">
-        @for (control of node.controlls; track control.key) {
-        <div class="flex justify-between items-center text-[0.7rem] leading-[1.8] gap-3">
-            <label class="text-slate-500 font-semibold text-[0.65rem]">{{ control.name }}</label>
-            <input [type]="control.type" [(ngModel)]="control.value" (ngModelChange)="onControlChange(control)" 
-                   class="bg-slate-100 border border-slate-200 rounded text-[0.75rem] text-slate-800 px-1.5 py-0.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-[90px] font-mono shadow-inner" />
+    <div class="flex flex-row gap-4 justify-between px-1">
+        <!-- Input Sockets -->
+        <div class="mr-auto flex flex-col justify-start pointer-events-none w-fit">
+            @for (input of node.inputs; track input.id) {
+            <div class="flex items-center gap-1.5 h-7 pointer-events-auto">
+                <div class="w-3.5 h-3.5 rounded-full border-2 bg-white cursor-crosshair hover:scale-125 transition-transform shrink-0 socket"
+                    [ngClass]="{
+                        'border-purple-600 bg-purple-600/25': input.type === 'process',
+                        'border-blue-500 bg-blue-500/25': input.type === 'number',
+                        'border-emerald-500 bg-emerald-500/25': input.type === 'text',
+                        'border-orange-500 bg-orange-500/25': input.type === 'bool',
+                        'border-fuchsia-500 bg-fuchsia-500/25': input.type === 'object',
+                        'border-amber-500 bg-amber-500/25': input.type === 'array',
+                        'border-slate-300': !input.type
+                    }"
+                    (mouseup)="onMouseUpInput(input, $event)"></div>
+                <span class="text-[0.68rem] text-slate-500" *ngIf="!getControlByKey(input.id)">{{ input.name }}</span>
+            </div>
+            }
         </div>
-        }
-        
-        <div *ngIf="node.metadata" class="mt-1 pt-1 border-t border-slate-100">
-            <small class="block mb-1 text-slate-500 text-[0.65rem]">Parâmetros:</small>
-            <ul class="flex flex-wrap gap-1">
-                @for (param of node.metadata; track param.key) {
-                <li>
-                    <span class="bg-blue-50 text-blue-500 px-1.5 py-0.5 rounded text-[0.6rem] border border-blue-200">{{ param.key }}</span>
-                </li>
+
+        <!-- Controls -->
+        <div class="px-2.5 py-1.5 flex flex-col gap-1 min-h-[1.5rem]"
+            *ngIf="node.controlls.length > 0 || node.metadata">
+            @for (control of node.controlls; track control.key) {
+            <div class="flex justify-between items-center text-[0.7rem] leading-[1.8] gap-3">
+                <label class="text-slate-500 font-semibold text-[0.65rem]">{{ control.name }}</label>
+                @if (control.type === 'select') {
+                <select [(ngModel)]="control.value" (ngModelChange)="onControlChange(control)"
+                    (click)="$event.stopPropagation()"
+                    class="bg-slate-100 border border-slate-200 rounded text-[0.75rem] text-slate-800 px-1.5 py-0.5 w-fit outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-[90px] font-mono shadow-inner">
+                    <option value="" disabled>{{ control.name }}</option>
+                    @for (opt of control.options; track opt.value) {
+                    <option [value]="opt.value">{{ opt.label }}</option>
+                    }
+                </select>
+                } @else {
+                <input [type]="control.type" [(ngModel)]="control.value" (ngModelChange)="onControlChange(control)"
+                    (click)="$event.stopPropagation()"
+                    class="bg-slate-100 border border-slate-200 rounded text-[0.75rem] text-slate-800 px-1.5 py-0.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-[90px] font-mono shadow-inner" />
                 }
-            </ul>
-        </div>
-    </div>
-    <div class="pb-6"></div> <!-- Padding bot to not overlap with sockets completely -->
+            </div>
+            }
 
-    <div class="absolute -left-2.5 top-[2.75rem] bottom-3 flex flex-col justify-around pointer-events-none z-10 py-1">
-        @for (input of node.inputs; track input.id) {
-        <div class="flex items-center gap-1.5 h-7 pointer-events-auto">
-            <div [class]="'w-2.5 h-2.5 rounded-full border-2 border-slate-300 bg-white cursor-crosshair hover:scale-125 transition-transform shrink-0 socket ' + input.type" (mouseup)="onMouseUpInput(input, $event)"></div>
-            <span class="text-[0.68rem] text-slate-500" *ngIf="!getControlByKey(input.id)">{{ input.name }}</span>
+            <div *ngIf="node.metadata" class="mt-1 pt-1 border-t border-slate-100">
+                <small class="block mb-1 text-slate-500 text-[0.65rem]">Parâmetros:</small>
+                <ul class="flex flex-wrap gap-1">
+                    @for (param of node.metadata; track param.key) {
+                    <li>
+                        <span
+                            class="bg-blue-50 text-blue-500 px-1.5 py-0.5 rounded text-[0.6rem] border border-blue-200">{{
+                            param.key }}</span>
+                    </li>
+                    }
+                </ul>
+            </div>
         </div>
-        }
-    </div>
 
-    <div class="absolute -right-2.5 top-[2.75rem] bottom-3 flex flex-col justify-around pointer-events-none z-10 py-1 items-end">
-        @for (output of node.outputs; track output.id) {
-        <div class="flex items-center gap-1.5 h-7 pointer-events-auto flex-row-reverse">
-            <div [class]="'w-2.5 h-2.5 rounded-full border-2 border-slate-300 bg-white cursor-crosshair hover:scale-125 transition-transform shrink-0 socket ' + output.type" (mousedown)="onMouseDownOutput(output, $event)"></div>
-            <span class="text-[0.68rem] text-slate-500" *ngIf="!getControlByKey(output.id)">{{ output.name }}</span>
+        <!-- Output Sockets -->
+        <div class="ml-auto flex flex-col justify-start pointer-events-none items-end w-fit">
+            @for (output of node.outputs; track output.id) {
+            <div class="flex items-center gap-1.5 h-7 pointer-events-auto flex-row-reverse">
+                <div class="w-3.5 h-3.5 rounded-full border-2 bg-white cursor-crosshair hover:scale-125 transition-transform shrink-0 socket"
+                    [ngClass]="{
+                        'border-purple-600 bg-purple-600/25': output.type === 'process',
+                        'border-blue-500 bg-blue-500/25': output.type === 'number',
+                        'border-emerald-500 bg-emerald-500/25': output.type === 'text',
+                        'border-orange-500 bg-orange-500/25': output.type === 'bool',
+                        'border-fuchsia-500 bg-fuchsia-500/25': output.type === 'object',
+                        'border-amber-500 bg-amber-500/25': output.type === 'array',
+                        'border-slate-300': !output.type
+                    }"
+                    (mousedown)="onMouseDownOutput(output, $event)"></div>
+                <span class="text-[0.68rem] text-slate-500" *ngIf="!getControlByKey(output.id)">{{ output.name }}</span>
+            </div>
+            }
         </div>
-        }
     </div>
 
 </div>

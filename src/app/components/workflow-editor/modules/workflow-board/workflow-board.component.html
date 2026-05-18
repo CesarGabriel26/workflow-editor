@@ -1,75 +1,90 @@
 <div class="wraper" #boardWraper [class.grabbing]="grabbing()" (mousedown)="onMouseDown($event)"
     (mousemove)="onMouseMove($event)" (mouseup)="onMouseUp()" (mouseleave)="onMouseUp()">
+    
     <div class="board" #board [style.transform]="boardTransform()" (contextmenu)="$event.preventDefault()">
-
+        
         <!-- Connections Layer -->
         <svg class="connections-layer">
+            <defs>
+                @for (link of links(); track link.id) {
+                <linearGradient [id]="'gradient-' + link.id" gradientUnits="userSpaceOnUse"
+                    [attr.x1]="getConnectionPoints(link).x1" [attr.y1]="getConnectionPoints(link).y1"
+                    [attr.x2]="getConnectionPoints(link).x2" [attr.y2]="getConnectionPoints(link).y2">
+                    <stop offset="0%" [attr.stop-color]="getLinkColors(link).from" />
+                    <stop offset="100%" [attr.stop-color]="getLinkColors(link).to" />
+                </linearGradient>
+                }
+            </defs>
+
             <!-- Ghost line for current dragging connection -->
             @if (draggingConnection()) {
             <path [attr.d]="ghostLinePath()" class="ghost-line"
                 [class.flow]="draggingConnection().fromType === 'process'" />
             }
 
-
             <!-- Existing connections -->
             @for (link of links(); track link.id) {
-            <path [attr.d]="getConnectionPath(link)" class="connection-line" [class.flow]="isFlowLink(link)" />
+            <path [attr.d]="getConnectionPath(link)" class="connection-line" [class.flow]="isFlowLink(link)"
+                [attr.stroke]="'url(#gradient-' + link.id + ')'" />
             }
-
         </svg>
 
         <!-- Nodes Layer -->
         @for (n of nodes(); track n.id) {
-        <workflow-node [node]="n" [scale]="scale()" (nodeDrag)="onNodeDrag($event)"
-            (nodeContextMenu)="onNodeContextMenu(n, $event)"
+        <workflow-node [node]="n" [scale]="scale()" [executionStatus]="getExecutionStatus(n.id)"
+            (nodeDrag)="onNodeDrag($event)" (nodeResize)="onNodeResize($event)" (nodeContextMenu)="onNodeContextMenu(n, $event)"
             (startConnection)="onStartConnection($event)" (endConnection)="onEndConnection($event)">
         </workflow-node>
         }
     </div>
 
+    <!-- Floating Actions -->
+    <div class="absolute top-4 right-4 flex gap-2 z-[100]">
+        @if (!isExecuting()) {
+        <button (click)="runWorkflow()" title="Executar fluxo"
+            class="bg-emerald-500 text-white shadow-lg p-3 rounded-xl hover:bg-emerald-600 transition-all hover:scale-105 flex items-center">
+            <span class="material-symbols-outlined">play_arrow</span>
+        </button>
+        } @else {
+        <button (click)="stopWorkflow()" title="Parar execução"
+            class="bg-red-500 text-white shadow-lg p-3 rounded-xl hover:bg-red-600 transition-all hover:scale-105 flex items-center">
+            <span class="material-symbols-outlined">stop</span>
+        </button>
+        }
 
-    <div class="actions" (wheel)="$event.stopPropagation()">
-
-        <button title="Executar fluxo" (click)="exportWorkflow()" class="bg-emerald-500 text-white shadow-md p-3 rounded hover:bg-emerald-600">
-            <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px"
-                fill="currentColor">
-                <path
-                    d="m400-320 240-160-240-160v320Zm-76 208.5Q251-143 197-197t-85.5-127Q80-397 80-480q0-43 9-84.5t26-80.5l62 62q-8 26-12.5 51.5T160-480q0 134 93 227t227 93q134 0 227-93t93-227q0-134-93-227t-227-93q-27 0-52.5 4.5T377-783l-61-61q40-18 80-27t84-9q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80q-83 0-156-31.5Zm-146.5-586Q160-715 160-740t17.5-42.5Q195-800 220-800t42.5 17.5Q280-765 280-740t-17.5 42.5Q245-680 220-680t-42.5-17.5ZM480-480Z" />
-            </svg>
+        <button (click)="saveWorkflow()" title="Salvar fluxo"
+            class="bg-slate-800 text-white shadow-lg p-3 rounded-xl hover:bg-slate-900 transition-all hover:scale-105 flex items-center">
+            <span class="material-symbols-outlined">save</span>
         </button>
-        <button title="Configurações do fluxo" class="bg-blue-500 text-white shadow-md p-3 rounded hover:bg-blue-600">
-            <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px"
-                fill="currentColor">
-                <path
-                    d="m400-320 240-160-240-160v320Zm-76 208.5Q251-143 197-197t-85.5-127Q80-397 80-480q0-43 9-84.5t26-80.5l62 62q-8 26-12.5 51.5T160-480q0 134 93 227t227 93q134 0 227-93t93-227q0-134-93-227t-227-93q-27 0-52.5 4.5T377-783l-61-61q40-18 80-27t84-9q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80q-83 0-156-31.5Zm-146.5-586Q160-715 160-740t17.5-42.5Q195-800 220-800t42.5 17.5Q280-765 280-740t-17.5 42.5Q245-680 220-680t-42.5-17.5ZM480-480Z" />
-            </svg>
+        <button (click)="toggleConsole()" title="Console"
+            class="bg-white border border-slate-200 text-slate-700 shadow-lg p-3 rounded-xl hover:bg-slate-50 transition-all hover:scale-105 flex items-center">
+            <span class="material-symbols-outlined" [class.text-indigo-600]="isConsoleOpen()">terminal</span>
         </button>
-        <button title="Nodes do fluxo" class="bg-slate-500 text-white shadow-md p-3 rounded hover:bg-slate-600">
-            <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px"
-                fill="currentColor">
-                <path
-                    d="M600-120v-120H440v-400h-80v120H80v-320h280v120h240v-120h280v320H600v-120h-80v320h80v-120h280v320H600ZM160-760v160-160Zm520 400v160-160Zm0-400v160-160Zm0 160h120v-160H680v160Zm0 400h120v-160H680v160ZM160-600h120v-160H160v160Z" />
-            </svg>
-        </button>
-        <button title="Salvar fluxo" class="bg-slate-500 text-white shadow-md p-3 rounded hover:bg-slate-600">
-            <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px"
-                fill="currentColor">
-                <path
-                    d="M840-680v480q0 33-23.5 56.5T760-120H200q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h480l160 160Zm-80 34L646-760H200v560h560v-446ZM565-275q35-35 35-85t-35-85q-35-35-85-35t-85 35q-35 35-35 85t35 85q35 35 85 35t85-35ZM240-560h360v-160H240v160Zm-40-86v446-560 114Z" />
-            </svg>
+        <button (click)="toggleSidebar()"
+            class="bg-white border border-slate-200 shadow-lg p-3 rounded-xl hover:bg-slate-50 transition-all flex items-center">
+            <span class="material-symbols-outlined text-slate-600">{{ isSidebarOpen() ? 'menu_open' : 'menu' }}</span>
         </button>
     </div>
-    <div class="nodes-list" (wheel)="$event.stopPropagation()">
-        <div class="content">
-            <div class="sidebar-header">Nodes</div>
-            <div class="sidebar-content">
+
+    <!-- Sidebar: Nodes List -->
+    <div class="absolute top-0 h-full w-64 z-[100] flex flex-col gap-2 p-2 transition-all duration-300 ease-in-out" 
+        [class.left-0]="isSidebarOpen()" [class.-left-64]="!isSidebarOpen()"
+        (wheel)="$event.stopPropagation()">
+        <div class="w-full h-full flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div class="px-4 py-3 font-bold text-slate-800 border-b border-slate-200 uppercase text-xs tracking-wider">
+                Biblioteca de Nós
+            </div>
+            <div class="flex-1 overflow-y-auto p-3 custom-scrollbar">
                 @for (category of categorizedNodes(); track category.name) {
-                <div class="side-category">
-                    <div class="category-title">{{ category.name }}</div>
-                    <div class="category-items">
+                <div class="mb-4 last:mb-0">
+                    <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                        {{ category.name }}
+                    </div>
+                    <div class="space-y-1">
                         @for (node of category.nodes; track node.type) {
-                        <div class="side-node-item" (click)="addNodeAtCenter(node.type)">
-                            <span class="dot"></span>
+                        <div (click)="addNodeAtCenter(node.type)"
+                            class="px-3 py-2 rounded-xl text-xs text-slate-600 font-medium hover:bg-slate-50 transition-colors cursor-pointer flex items-center gap-2.5 border border-slate-100 hover:border-slate-200/80">
+                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             {{ node.name }}
                         </div>
                         }
@@ -80,7 +95,83 @@
         </div>
     </div>
 
-    <!-- Context Menu (Moved Outside) -->
+    <!-- Console Panel -->
+    <div class="transition-all duration-500 ease-in-out h-64 bg-white border border-slate-200 flex flex-col overflow-hidden shadow-2xl z-[101] absolute bottom-[.5rem] right-[.5rem] rounded-2xl"
+        [class.translate-y-0]="isConsoleOpen()" [class.translate-y-[115%]]="!isConsoleOpen()"
+        [style.width]="isSidebarOpen() ? 'calc(100% - 17rem)' : 'calc(100% - 1rem)'">
+
+        <header class="flex-none px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div class="flex items-center gap-4">
+                <span class="text-xs font-bold text-slate-500 uppercase tracking-widest">Console de Execução</span>
+                <div class="flex items-center gap-2 bg-white px-3 py-1 rounded-lg border border-slate-200">
+                    <span class="text-[10px] text-slate-400 uppercase font-bold">Velocidade:</span>
+                    <input type="range" min="0.1" max="5" step="0.1" [ngModel]="speed()"
+                        (ngModelChange)="speed.set($event)" class="w-24 accent-indigo-500">
+                    <span class="text-xs font-mono text-indigo-600 w-8 font-bold">{{ speed() }}x</span>
+                </div>
+            </div>
+            <div class="flex gap-2">
+                <button (click)="isConsoleOpen.set(false)"
+                    class="text-slate-400 hover:text-slate-600 flex items-center">
+                    <span class="material-symbols-outlined !text-lg">expand_more</span>
+                </button>
+                <button class="text-slate-400 hover:text-red-500 transition-colors flex items-center"
+                    (click)="logs.set([])">
+                    <span class="material-symbols-outlined !text-lg">delete_sweep</span>
+                </button>
+            </div>
+        </header>
+
+        <div class="flex-1 flex min-h-0">
+            <!-- Logs Area -->
+            <div class="flex-1 overflow-y-auto p-4 font-mono text-[11px] custom-scrollbar bg-white">
+                @for (log of logs(); track log.id) {
+                <div class="flex flex-col py-1.5 border-b border-slate-50 last:border-0">
+                    <div class="flex gap-3">
+                        <span class="text-slate-400 shrink-0">{{ log.timestamp | date:'HH:mm:ss' }}</span>
+                        <span
+                            [class]="'font-bold ' + (log.level === 'error' ? 'text-red-500' : log.level === 'success' ? 'text-emerald-600' : 'text-indigo-600')">
+                            [{{ log.nodeName }}]
+                        </span>
+                        <span class="text-slate-600 font-medium">{{ log.message }}</span>
+                    </div>
+                    @if (log.data !== undefined) {
+                    <pre
+                        class="bg-slate-50 text-slate-700 p-2 mt-1.5 rounded-lg border border-slate-100 overflow-x-auto text-[10px]">{{ log.data | json }}</pre>
+                    }
+                </div>
+                }
+                @if (logs().length === 0) {
+                <div class="h-full flex flex-col items-center justify-center text-slate-400 italic gap-2">
+                    <span class="material-symbols-outlined !text-3xl opacity-20">terminal</span>
+                    <p class="text-xs">Aguardando execução...</p>
+                </div>
+                }
+            </div>
+
+            <!-- Variables Sidebar -->
+            <div class="w-80 border-l border-slate-200 bg-slate-50/50 overflow-y-auto p-4 custom-scrollbar">
+                <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-3">Variáveis do Contexto
+                </h3>
+                <div class="space-y-2">
+                    @for (entry of getVariableEntries(); track entry.key) {
+                    <div class="bg-white p-2.5 rounded-xl border border-slate-200/60 shadow-sm flex flex-col gap-1">
+                        <span class="text-indigo-600 font-bold text-[10px] font-mono">{{ entry.key }}</span>
+                        <span class="text-slate-600 text-xs truncate font-mono bg-slate-50 px-1.5 py-0.5 rounded">{{
+                            entry.value | json }}</span>
+                    </div>
+                    }
+                    @if (getVariableEntries().length === 0) {
+                    <div class="text-center py-8">
+                        <p class="text-[10px] text-slate-400 italic">Nenhuma variável definida.</p>
+                    </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Context Menu -->
     @if (contextMenu()) {
     <workflow-context-menu [x]="contextMenu()!.x" [y]="contextMenu()!.y" [targetNode]="contextMenu()!.node"
         (nodeSelected)="addNode($event)" (removeNode)="removeNode($event)" (duplicateNode)="duplicateNode($event)"

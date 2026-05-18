@@ -20,6 +20,7 @@ export interface WorkflowNodeDraft {
   id: string;
   type: string;
   controlls: Pick<WorkflowNodeControl, 'key' | 'value'>[];
+  metadata?: any;
   x: number;
   y: number;
 }

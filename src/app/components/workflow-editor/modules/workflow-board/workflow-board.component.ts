@@ -1,20 +1,26 @@
-import { AfterViewInit, Component, ElementRef, signal, ViewChild, computed, HostListener, inject } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, signal, ViewChild, computed, HostListener, inject, Input, OnDestroy } from '@angular/core';
 import { WorkflowNodeComponent } from '../workflow-node/workflow-node.component';
 import { WorkflowContextMenuComponent } from '../workflow-context-menu/workflow-context-menu.component';
 import { WorkflowNode, WorkflowNodeControl, WorkflowNodeLink } from '../../types/node';
-import { WorkflowRegistryService } from '../../services/workflow-registry.service';
+import { WorkflowRegistryService } from '../../services/workflow-registry';
 import { WorkflowService } from '../../services/workflow.service';
-import { WorkflowDraft, WorkflowNodeDraft } from '../../types/workflow-draft';
+import { WorkflowDraft, WorkflowLink, WorkflowNodeDraft } from '../../types/workflow-draft';
+import { WorkflowEngineService, ExecutionEvent, ExecutionLogEntry } from '../../services/workflow-engine.service';
+import { Subscription } from 'rxjs';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 
 @Component({
   selector: 'workflow-board',
   standalone: true,
-  imports: [WorkflowNodeComponent, WorkflowContextMenuComponent],
+  imports: [CommonModule, FormsModule, WorkflowNodeComponent, WorkflowContextMenuComponent],
   templateUrl: './workflow-board.component.html',
   styleUrl: './workflow-board.component.css',
 })
-export class WorkflowBoardComponent implements AfterViewInit {
+export class WorkflowBoardComponent implements AfterViewInit, OnDestroy {
   private registry = inject(WorkflowRegistryService);
+  private workflowService = inject(WorkflowService);
+  private engine = inject(WorkflowEngineService);
 
   @ViewChild('boardWraper') boardWraperRef!: ElementRef;
   @ViewChild('board') boardRef!: ElementRef;
@@ -24,10 +30,31 @@ export class WorkflowBoardComponent implements AfterViewInit {
   grabbing = signal<boolean>(false);
   clickPosition = signal({ x: -1, y: -1 });
 
-  contextMenu = signal<{ x: number, y: number, node?: WorkflowNode } | null>(null);
-  nodes = signal<WorkflowNode[]>([]);
-  links = signal<any[]>([]);
+  // UI State
+  isSidebarOpen = signal<boolean>(true);
+  isConsoleOpen = signal<boolean>(false);
 
+  contextMenu = signal<{ x: number, y: number, node?: WorkflowNode } | null>(null);
+  @Input() nodes = signal<WorkflowNode[]>([]);
+  @Input() links = signal<WorkflowLink[]>([]);
+
+  // Execution State
+  isExecuting = signal<boolean>(false);
+  speed = signal<number>(1);
+  logs = signal<ExecutionLogEntry[]>([]);
+  variables = signal<Record<string, any>>({});
+
+  activeNodeId = signal<string | null>(null);
+  completedNodeIds = signal<Set<string>>(new Set());
+  errorNodeIds = signal<Set<string>>(new Set());
+
+  executionState = computed(() => ({
+    activeNodeId: this.activeNodeId(),
+    completedNodeIds: this.completedNodeIds(),
+    errorNodeIds: this.errorNodeIds()
+  }));
+
+  private executionSub: Subscription | null = null;
   draggingConnection = signal<any | null>(null);
 
   boardTransform = computed(() => {
@@ -36,8 +63,119 @@ export class WorkflowBoardComponent implements AfterViewInit {
     return `translate(${x}px, ${y}px) scale(${s})`;
   });
 
+  workflowDraft = computed<WorkflowDraft>(() => {
+    return {
+      nodes: this.nodes().map(n => ({
+        id: n.id,
+        type: n.type!,
+        x: n.x,
+        y: n.y,
+        metadata: n.metadata,
+        controlls: n.controlls.map(c => ({ key: c.key, value: c.value }))
+      })),
+      links: this.links() as any[]
+    };
+  });
+
+  constructor() {
+    this.workflowService.importWorkflow.subscribe((json) => {
+      this.importWorkflow(json)
+    })
+  }
+
+  ngOnDestroy() {
+    this.executionSub?.unsubscribe();
+  }
+
+  toggleSidebar() {
+    this.isSidebarOpen.update(v => !v);
+  }
+
+  toggleConsole() {
+    this.isConsoleOpen.update(v => !v);
+  }
+
+  runWorkflow() {
+    if (this.isExecuting()) return;
+
+    this.resetExecution();
+    this.isExecuting.set(true);
+    this.isConsoleOpen.set(true);
+
+    const stepDelay = Math.round(600 / this.speed());
+
+    this.executionSub = this.engine.execute(this.workflowDraft(), stepDelay).subscribe({
+      next: (event: ExecutionEvent) => this.handleExecutionEvent(event),
+      error: (err) => {
+        this.isExecuting.set(false);
+        console.error('Execution error:', err);
+      },
+      complete: () => {
+        this.isExecuting.set(false);
+      }
+    });
+  }
+
+  stopWorkflow() {
+    this.executionSub?.unsubscribe();
+    this.executionSub = null;
+    this.isExecuting.set(false);
+    this.resetExecution();
+  }
+
+  private resetExecution() {
+    this.activeNodeId.set(null);
+    this.completedNodeIds.set(new Set());
+    this.errorNodeIds.set(new Set());
+    this.logs.set([]);
+    this.variables.set({});
+  }
+
+  private handleExecutionEvent(event: ExecutionEvent) {
+    switch (event.type) {
+      case 'nodeStart':
+        this.activeNodeId.set(event.nodeId);
+        break;
+      case 'nodeComplete':
+        this.completedNodeIds.update(s => new Set([...s, event.nodeId]));
+        break;
+      case 'nodeError':
+        this.errorNodeIds.update(s => new Set([...s, event.nodeId]));
+        break;
+      case 'log':
+        this.logs.update(l => [...l, event.entry]);
+        break;
+      case 'variableUpdate':
+        this.variables.set({ ...event.variables });
+        break;
+      case 'done':
+        this.isExecuting.set(false);
+        this.activeNodeId.set(null);
+        break;
+      case 'error':
+        this.isExecuting.set(false);
+        break;
+    }
+  }
+
+  saveWorkflow() {
+    this.workflowService.saveWorkflow.emit(this.workflowDraft());
+  }
+
+  getVariableEntries() {
+    return Object.entries(this.variables()).map(([key, value]) => ({ key, value }));
+  }
+
+  getExecutionStatus(nodeId: string): 'active' | 'completed' | 'error' | null {
+    if (this.activeNodeId() === nodeId) return 'active';
+    if (this.errorNodeIds().has(nodeId)) return 'error';
+    if (this.completedNodeIds().has(nodeId)) return 'completed';
+    return null;
+  }
+
   categorizedNodes = computed(() => {
-    const nodes = this.registry.getAll();
+    const types = this.registry.nodeTypes();
+    const nodes = Object.entries(types).map(([type, node]) => ({ type, ...node }));
     const categories: { name: string, nodes: any[] }[] = [];
     nodes.forEach((node: any) => {
       let cat = categories.find(c => c.name === node.category);
@@ -50,36 +188,6 @@ export class WorkflowBoardComponent implements AfterViewInit {
     return categories;
   });
 
-  constructor(
-    private workflowservice: WorkflowRegistryService,
-    private workflowService: WorkflowService
-  ) {
-    this.workflowService.importWorkflow.subscribe((json) => {
-      this.importWorkflow(json)
-    })
-  }
-
-  exportWorkflow() {
-    const exportedNodes = this.nodes().map((n: any) => {
-      const { metadata, name, inputs, outputs, category, ...rest } = n;
-
-      rest.controlls = rest.controlls.map((c: WorkflowNodeControl) => ({
-        key: c.key,
-        value: c.value
-      } as WorkflowNodeControl));
-
-      return rest;
-    });
-
-    const data = {
-      nodes: exportedNodes,
-      links: this.links()
-    }
-
-    this.workflowService.runWorkflow.emit(data)
-  }
-
-
   importWorkflow(data: WorkflowDraft): void {
     try {
       const nodes: WorkflowNode[] = data.nodes.map((draft) => {
@@ -90,12 +198,10 @@ export class WorkflowBoardComponent implements AfterViewInit {
           return null;
         }
 
-        // Build a value-map from the draft so we can override template defaults
         const draftValueMap = new Map(
           (draft.controlls ?? []).map((c) => [c.key, c.value])
         );
 
-        // Merge: template control structure + draft saved values
         const mergedControlls: WorkflowNodeControl[] = template.controlls.map((templateCtrl) => ({
           ...templateCtrl,
           value: draftValueMap.has(templateCtrl.key)
@@ -109,6 +215,7 @@ export class WorkflowBoardComponent implements AfterViewInit {
           name: template.name,
           x: draft.x,
           y: draft.y,
+          metadata: draft.metadata,
           controlls: mergedControlls,
           inputs: JSON.parse(JSON.stringify(template.inputs)),
           outputs: JSON.parse(JSON.stringify(template.outputs)),
@@ -129,7 +236,6 @@ export class WorkflowBoardComponent implements AfterViewInit {
   ngAfterViewInit() {
     const wrapper = this.boardWraperRef.nativeElement;
 
-    // Center the board on init
     const boardWidth = 10000;
     const boardHeight = 10000;
     const wrapperWidth = wrapper.offsetWidth;
@@ -141,19 +247,15 @@ export class WorkflowBoardComponent implements AfterViewInit {
     });
 
     wrapper.addEventListener('wheel', (e: WheelEvent) => {
-
       e.preventDefault();
-
       const delta = e.deltaY * -0.001;
       const oldScale = this.scale();
       const newScale = Math.min(Math.max(0.2, oldScale + delta), 2);
 
       if (oldScale !== newScale) {
-        // Zoom towards mouse position
         const rect = wrapper.getBoundingClientRect();
         const mouseX = e.clientX - rect.left;
         const mouseY = e.clientY - rect.top;
-
         const zoomFactor = newScale / oldScale;
 
         this.pan.update(p => ({
@@ -167,6 +269,7 @@ export class WorkflowBoardComponent implements AfterViewInit {
   }
 
   onContextMenu(e: MouseEvent) {
+    if (this.isExecuting()) return;
     e.preventDefault();
     const rect = this.boardWraperRef.nativeElement.getBoundingClientRect();
     this.contextMenu.set({
@@ -176,6 +279,7 @@ export class WorkflowBoardComponent implements AfterViewInit {
   }
 
   onNodeContextMenu(node: WorkflowNode, e: MouseEvent) {
+    if (this.isExecuting()) return;
     e.preventDefault();
     e.stopPropagation();
     const rect = this.boardWraperRef.nativeElement.getBoundingClientRect();
@@ -186,14 +290,13 @@ export class WorkflowBoardComponent implements AfterViewInit {
     });
   }
 
-
-
   @HostListener('document:mousedown', ['$event'])
   onDocumentClick(e: MouseEvent) {
     if (this.contextMenu()) {
       this.contextMenu.set(null);
     }
   }
+
   onMouseDown(e: MouseEvent) {
     if ((e.target as HTMLElement).classList.contains('wraper') || (e.target as HTMLElement).classList.contains('board')) {
       this.grabbing.set(true);
@@ -205,15 +308,12 @@ export class WorkflowBoardComponent implements AfterViewInit {
     if (this.grabbing()) {
       const dx = e.clientX - this.clickPosition().x;
       const dy = e.clientY - this.clickPosition().y;
-
       this.pan.update(p => ({ x: p.x + dx, y: p.y + dy }));
       this.clickPosition.set({ x: e.clientX, y: e.clientY });
     }
 
     if (this.draggingConnection()) {
-      const wrapperRect = this.boardWraperRef.nativeElement.getBoundingClientRect();
       const boardRect = this.boardRef.nativeElement.getBoundingClientRect();
-
       this.draggingConnection.update(conn => ({
         ...conn,
         toX: (e.clientX - boardRect.left) / this.scale(),
@@ -225,7 +325,6 @@ export class WorkflowBoardComponent implements AfterViewInit {
   onMouseUp() {
     this.grabbing.set(false);
     this.clickPosition.set({ x: -1, y: -1 });
-    // Don't reset draggingConnection here, let onEndConnection handle it or a separate board mouseup
   }
 
   @HostListener('window:mouseup')
@@ -236,6 +335,7 @@ export class WorkflowBoardComponent implements AfterViewInit {
   }
 
   addNode(type: string, pos?: { x: number, y: number }) {
+    if (this.isExecuting()) return;
     const menuPos = pos || this.contextMenu();
     if (!menuPos) return;
 
@@ -254,13 +354,12 @@ export class WorkflowBoardComponent implements AfterViewInit {
       const newNode: WorkflowNode = {
         id: Math.random().toString(36).substr(2, 9),
         type,
-        ...JSON.parse(JSON.stringify(nodeTemplate)), // Deep clone template
+        ...JSON.parse(JSON.stringify(nodeTemplate)),
         x,
         y
       };
       newNode.process = nodeTemplate.process;
 
-      // Restore onUpdate functions for controlls
       if (newNode.controlls) {
         newNode.controlls.forEach((control, index) => {
           if (nodeTemplate.controlls[index]) {
@@ -282,12 +381,14 @@ export class WorkflowBoardComponent implements AfterViewInit {
   }
 
   removeNode(nodeId: string) {
+    if (this.isExecuting()) return;
     this.nodes.update(nodes => nodes.filter(n => n.id !== nodeId));
     this.links.update(links => links.filter(l => l.fromNode !== nodeId && l.toNode !== nodeId));
     this.contextMenu.set(null);
   }
 
   duplicateNode(nodeId: string) {
+    if (this.isExecuting()) return;
     const original = this.nodes().find(n => n.id === nodeId);
     if (!original) return;
 
@@ -299,7 +400,6 @@ export class WorkflowBoardComponent implements AfterViewInit {
       y: original.y + 30
     };
 
-    // Restore functions
     if (nodeTemplate) {
       newNode.process = nodeTemplate.process;
       if (newNode.controlls) {
@@ -315,14 +415,15 @@ export class WorkflowBoardComponent implements AfterViewInit {
     this.contextMenu.set(null);
   }
 
-
   onNodeDrag(event: { id: string, x: number, y: number }) {
+    if (this.isExecuting()) return;
     this.nodes.update(nodes => nodes.map(n =>
       n.id === event.id ? { ...n, x: event.x, y: event.y } : n
     ));
   }
 
   onStartConnection(event: { nodeId: string, outputId: string, type: string, x: number, y: number }) {
+    if (this.isExecuting()) return;
     this.draggingConnection.set({
       fromNode: event.nodeId,
       fromOutput: event.outputId,
@@ -334,7 +435,6 @@ export class WorkflowBoardComponent implements AfterViewInit {
     });
   }
 
-
   onEndConnection(event: { nodeId: string, inputId: string }) {
     const dragging = this.draggingConnection();
     if (dragging) {
@@ -342,9 +442,7 @@ export class WorkflowBoardComponent implements AfterViewInit {
       const targetInput = targetNode?.inputs.find(i => i.id === event.inputId);
 
       if (targetInput) {
-        // Logic for single vs multiple connections
         if (!targetInput.allowMultiple) {
-          // Remove existing links to this input
           this.links.update(links => links.filter(l => l.toNode !== event.nodeId || l.toInput !== event.inputId));
         }
 
@@ -355,7 +453,6 @@ export class WorkflowBoardComponent implements AfterViewInit {
           toNode: event.nodeId,
           toInput: event.inputId
         };
-
 
         this.links.update(links => [...links, newLink]);
       }
@@ -375,37 +472,62 @@ export class WorkflowBoardComponent implements AfterViewInit {
     return this.calculateCurve(conn.fromX, conn.fromY, conn.toX, conn.toY);
   });
 
+  onNodeResize(event: { id: string, width: number, height: number }) {
+    this.nodes.update(nodes => nodes.map(n =>
+      n.id === event.id ? { ...n, width: event.width, height: event.height } : n
+    ));
+  }
+
+  getConnectionPoints(link: any) {
+    const fromNode = this.nodes().find(n => n.id === link.fromNode);
+    const toNode = this.nodes().find(n => n.id === link.toNode);
+    if (!fromNode || !toNode) return { x1: 0, y1: 0, x2: 0, y2: 0 };
+
+    const fromOutputIdx = fromNode.outputs.findIndex(o => o.id === link.fromOutput);
+    const toInputIdx = toNode.inputs.findIndex(i => i.id === link.toInput);
+
+    const SOCKETS_TOP = 39;
+    const SOCKET_STRIDE = 28;
+    const SOCKET_CENTER = 7;
+    const NODE_WIDTH = fromNode.width || 180;
+
+    const x1 = fromNode.x + NODE_WIDTH;
+    const y1 = fromNode.y + SOCKETS_TOP + (fromOutputIdx * SOCKET_STRIDE) + SOCKET_CENTER;
+    const x2 = toNode.x;
+    const y2 = toNode.y + SOCKETS_TOP + (toInputIdx * SOCKET_STRIDE) + SOCKET_CENTER;
+
+    return { x1, y1, x2, y2 };
+  }
 
   getConnectionPath(link: any) {
+    const pts = this.getConnectionPoints(link);
+    return this.calculateCurve(pts.x1, pts.y1, pts.x2, pts.y2);
+  }
+
+  getSocketColor(type: string | undefined): string {
+    switch (type) {
+      case 'process': return '#6e40c9';
+      case 'number': return '#3b82f6';
+      case 'text': return '#22c55e';
+      case 'bool': return '#f97316';
+      case 'object': return '#a855f7';
+      case 'array': return '#f59e0b';
+      default: return '#64748b';
+    }
+  }
+
+  getLinkColors(link: any) {
     const fromNode = this.nodes().find(n => n.id === link.fromNode);
     const toNode = this.nodes().find(n => n.id === link.toNode);
 
-    if (!fromNode || !toNode) return '';
+    const output = fromNode?.outputs.find(o => o.id === link.fromOutput);
+    const input = toNode?.inputs.find(i => i.id === link.toInput);
 
-    const fromOutputIdx = fromNode.outputs.findIndex(o => o.id === link.fromOutput);
-    const toInputIdx   = toNode.inputs.findIndex(i => i.id === link.toInput);
-
-    // CSS constants (must match workflow-node.component.css):
-    //   .sockets-container  → top: 48px        (below header)
-    //   .socket-wrapper     → height: 28px
-    //   .sockets-container  → gap: 20px        (between wrappers)
-    //   stride per socket   = 28 + 20 = 48px
-    //   socket center       = 28 / 2 = 14px
-    //   node min-width      = 180px
-    const SOCKETS_TOP    = 48;
-    const SOCKET_STRIDE  = 48;  // wrapper height (28) + gap (20)
-    const SOCKET_CENTER  = 14;  // half of wrapper height (28)
-    const NODE_WIDTH     = 180;
-
-    const fromX = fromNode.x + NODE_WIDTH;
-    const fromY = fromNode.y + SOCKETS_TOP + (fromOutputIdx * SOCKET_STRIDE) + SOCKET_CENTER;
-
-    const toX = toNode.x;
-    const toY = toNode.y + SOCKETS_TOP + (toInputIdx * SOCKET_STRIDE) + SOCKET_CENTER;
-
-    return this.calculateCurve(fromX, fromY, toX, toY);
+    return {
+      from: this.getSocketColor(output?.type),
+      to: this.getSocketColor(input?.type)
+    };
   }
-
 
   private calculateCurve(x1: number, y1: number, x2: number, y2: number): string {
     const dx = Math.abs(x1 - x2) * 0.5;

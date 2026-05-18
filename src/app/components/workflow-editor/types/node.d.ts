@@ -1,8 +1,11 @@
+import { ExecutionContext } from "./workflow";
+
 export interface WorkflowNodeControl {
     name: string;
-    type: 'text' | 'number' | 'select' | 'radio';
+    type: 'text' | 'number' | 'select' | 'radio' | 'checkbox' | 'date' ;
     key: string;
     value: any;
+    options?: { label: string, value: string }[];
     onUpdate?: (value: any, node: WorkflowNode, service: any) => void;
 }
 
@@ -10,7 +13,7 @@ export interface WorkflowNodeLink {
     id: string;
     name: string;
     source: 'input' | 'output';
-    type: 'process' | 'text' | 'number' | 'bool' | 'array' | 'object'
+    type: 'process' | 'text' | 'number' | 'bool' | 'array' | 'object' | 'date' | 'any';
     x?: number;
     y?: number;
     connections?: string[];
@@ -24,6 +27,8 @@ export interface WorkflowNode {
     name: string;
     x: number;
     y: number;
+    width?: number;
+    height?: number;
     metadata?: any;
 
     controlls: WorkflowNodeControl[];
@@ -35,8 +40,8 @@ export interface WorkflowNode {
     onMouseEnterInput?: (inputPositionX: number, inputPositionY: number, nodeId: string, inputId: string) => void;
     onMouseLeaveInput?: (nodeId: string, inputId: string) => void;
 
-    process?: (inputs: Record<string, any>, context: { node: WorkflowNode, variables: Record<string, any> }) => { 
-        outputs?: Record<string, any>, 
-        nextFlow?: string 
-    };
+    process?: (inputs: Record<string, any>, context: ExecutionContext) => 
+        | Promise<{ outputs?: Record<string, any>, nextFlow?: string } | void> 
+        | { outputs?: Record<string, any>, nextFlow?: string } 
+        | void;
 }

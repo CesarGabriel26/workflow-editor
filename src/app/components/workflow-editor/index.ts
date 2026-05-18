@@ -1,15 +1,17 @@
 import { WorkflowBoardComponent } from "./modules/workflow-board/workflow-board.component";
 import { WorkflowNodeComponent } from "./modules/workflow-node/workflow-node.component";
-import { WorkflowRegistryService } from "./services/workflow-registry.service";
+import { WorkflowRegistry } from "./services/workflow-registry";
 import { WorkflowService } from "./services/workflow.service";
-import { WorkflowEngineService } from "./services/workflow-engine.service";
+import { WorkflowEditorComponent } from "./workflow-editor.component";
+import { EngineCore as WorkflowEngine } from "./services/workflow-engine";
 
 export {
     WorkflowBoardComponent,
     WorkflowNodeComponent,
-    WorkflowRegistryService,
+    WorkflowRegistry,
     WorkflowService,
-    WorkflowEngineService
+    WorkflowEditorComponent,
+    WorkflowEngine
 }
 
 export type { ExecutionEvent, ExecutionLogEntry, ExecutionSnapshot } from "./services/workflow-engine.service";

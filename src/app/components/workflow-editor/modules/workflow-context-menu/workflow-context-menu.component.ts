@@ -1,6 +1,6 @@
 import { Component, EventEmitter, Input, Output, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { WorkflowRegistryService } from '../../services/workflow-registry.service';
+import { WorkflowRegistryService } from '../../services/workflow-registry';
 
 @Component({
   selector: 'workflow-context-menu',

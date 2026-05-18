@@ -10,11 +10,13 @@ import { FormsModule } from '@angular/forms';
   templateUrl: './workflow-node.component.html',
   styleUrl: './workflow-node.component.css',
 })
-export class WorkflowNodeComponent {
+export class WorkflowNodeComponent implements AfterViewInit {
   @Input() node!: WorkflowNode;
   @Input() scale: number = 1;
+  @Input() executionStatus: 'active' | 'completed' | 'error' | null = null;
 
   @Output() nodeDrag = new EventEmitter<{ id: string, x: number, y: number }>();
+  @Output() nodeResize = new EventEmitter<{ id: string, width: number, height: number }>();
   @Output() startConnection = new EventEmitter<{ nodeId: string, outputId: string, type: string, x: number, y: number }>();
 
   @Output() moveConnection = new EventEmitter<{ x: number, y: number }>();
@@ -26,6 +28,33 @@ export class WorkflowNodeComponent {
 
   isDragging = false;
   dragStart = { x: 0, y: 0 };
+
+  ngAfterViewInit() {
+    // Small delay to ensure initial layout is done
+    setTimeout(() => this.updateDimensions(), 0);
+
+    const observer = new ResizeObserver(() => {
+      this.updateDimensions();
+    });
+    observer.observe(this.nodeRef.nativeElement);
+  }
+
+  private updateDimensions() {
+    if (!this.nodeRef) return;
+    const rect = this.nodeRef.nativeElement.getBoundingClientRect();
+
+    // The rect is already scaled by CSS, so we need to un-scale it to get board coordinates
+    const width = rect.width / this.scale;
+    const height = rect.height / this.scale;
+
+    if (this.node.width !== width || this.node.height !== height) {
+      this.nodeResize.emit({
+        id: this.node.id,
+        width,
+        height
+      });
+    }
+  }
 
   onMouseDown(event: MouseEvent) {
     if ((event.target as HTMLElement).classList.contains('socket')) return;
